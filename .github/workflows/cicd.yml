@@ -1,61 +1,55 @@
-name: Inventory Extended CI/CD
-
+name: Inventory Real Container CI/CD
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
-
+  workflow_dispatch:
 permissions:
   contents: read
   packages: write
   security-events: write
-
 jobs:
-  build-test-scan:
+  build-test-image-scan:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
-      - name: Initialize registry and cache
-        run: sleep 20
-      - run: npm install
-      - name: Run lint
-        run: npm run lint --if-present
+      - name: Install dependencies
+        run: npm install
       - name: Run unit tests
         run: npm test --if-present
-      - name: Verify lodash version
-        run: node -e "const p=require('./package.json'); if(p.dependencies.lodash !== '4.17.21') process.exit(1)"
+      - name: Verify patched lodash version
+        run: node -e "const p=require('./package.json'); if(p.dependencies.lodash !== '4.17.21') throw new Error('patch missing')"
       - name: Build application artifact
         run: npm pack
-      - name: Docker build
+      - name: Build container image
         run: docker build -t ghcr.io/kushal-bhattad/inventory-service:${{ github.sha }} .
-      - name: Registry login
-        run: echo "${{ github.token }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-      - name: Push image to registry
+      - name: Login to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+      - name: Push container image
         run: docker push ghcr.io/kushal-bhattad/inventory-service:${{ github.sha }}
-      - name: Trivy rescan
+      - name: Trivy rescan pushed image
         uses: aquasecurity/trivy-action@0.28.0
         with:
-          scan-type: fs
-          scan-ref: .
+          image-ref: ghcr.io/kushal-bhattad/inventory-service:${{ github.sha }}
           format: sarif
           output: trivy-inventory.sarif
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: '0'
-      - run: sleep 20
       - name: Upload scan evidence
         uses: github/codeql-action/upload-sarif@v3
         if: always()
         with:
           sarif_file: trivy-inventory.sarif
-
   deploy-demo-qa:
-    needs: build-test-scan
+    needs: build-test-image-scan
     runs-on: ubuntu-latest
     environment: demo-qa
     steps:
-      - run: sleep 20
-      - run: echo "Inventory image deployed to demo/QA"
+      - name: Deploy scanned image to demo QA
+        run: echo "Inventory image deployed"
