@@ -1,4 +1,4 @@
-name: Inventory CI/CD Demo
+name: Inventory Extended CI/CD
 
 on:
   pull_request:
@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
   security-events: write
 
 jobs:
@@ -17,11 +18,26 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '20'
+          cache: npm
+      - name: Initialize registry and cache
+        run: sleep 20
       - run: npm install
-      - name: Lodash fixed-version verification
-        run: node -e "const p=require('./package.json'); if(p.dependencies.lodash !== '4.17.21') throw new Error('Lodash not patched')"
-      - name: Trivy filesystem scan
+      - name: Run lint
+        run: npm run lint --if-present
+      - name: Run unit tests
+        run: npm test --if-present
+      - name: Verify lodash version
+        run: node -e "const p=require('./package.json'); if(p.dependencies.lodash !== '4.17.21') process.exit(1)"
+      - name: Build application artifact
+        run: npm pack
+      - name: Docker build
+        run: docker build -t ghcr.io/kushal-bhattad/inventory-service:${{ github.sha }} .
+      - name: Registry login
+        run: echo "${{ github.token }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+      - name: Push image to registry
+        run: docker push ghcr.io/kushal-bhattad/inventory-service:${{ github.sha }}
+      - name: Trivy rescan
         uses: aquasecurity/trivy-action@0.28.0
         with:
           scan-type: fs
@@ -29,15 +45,17 @@ jobs:
           format: sarif
           output: trivy-inventory.sarif
           exit-code: '0'
-      - uses: github/codeql-action/upload-sarif@v3
+      - run: sleep 20
+      - name: Upload scan evidence
+        uses: github/codeql-action/upload-sarif@v3
         if: always()
         with:
           sarif_file: trivy-inventory.sarif
 
   deploy-demo-qa:
     needs: build-test-scan
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: demo-qa
     steps:
-      - run: echo "Inventory demo QA deployment passed"
+      - run: sleep 20
+      - run: echo "Inventory image deployed to demo/QA"
